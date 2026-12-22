@@ -55,6 +55,10 @@ def utc(t):
     return t.strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"
 
 
+def epoch_ms(t):  # t is naive UTC; without tzinfo, timestamp() would assume the local zone
+    return int(t.replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
+
+
 def ips(t, rnd, outbound=False):
     if outbound:
         sig, sid, policy, risk, sev, dpt = rnd.choice(OUT_SIGS)
@@ -147,7 +151,7 @@ def noise(t, rnd):
         f"{hdr(t, '192.168.1.3')} aabbccddee03,US-8-60W-7.5.15+17146: switch: LLDP: LLDP event 2 is not processed, intIfNum 1",
         cef(t, "UniFi Protect", "7.3.70", 2159, "motion", 3,
             f"category=detection eventId=00000000-0000-4000-8000-{rnd.randint(0, 10**12):012d} eventType=motion "
-            f"category=detection severity=3 timestamp={int(t.timestamp() * 1000)} msg=\"G4 Instant has recorded motion.\""),
+            f"category=detection severity=3 timestamp={epoch_ms(t)} msg=\"G4 Instant has recorded motion.\""),
     ])
 
 
