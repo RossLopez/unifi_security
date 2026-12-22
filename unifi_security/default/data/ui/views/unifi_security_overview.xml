@@ -1,10 +1,10 @@
 <dashboard version="2" theme="dark">
   <label>UniFi Security Overview</label>
-  <description>IPS/IDS, firewall, admin access, rogue AP and WiFi authentication activity from UniFi.</description>
+  <description>IPS/IDS, honeypot, firewall, admin access, configuration changes, VPN, rogue AP, WiFi authentication and device status from UniFi.</description>
   <definition><![CDATA[
 {
   "title": "UniFi Security Overview",
-  "description": "IPS/IDS, firewall, admin access, rogue AP and WiFi authentication activity from UniFi gateways, APs and switches (UniFi Security Add-on).",
+  "description": "IPS/IDS, honeypot, firewall, admin access, configuration changes, VPN, rogue AP, WiFi authentication and device status from UniFi gateways, APs and switches (UniFi Security Add-on).",
   "inputs": {
     "input_time": {
       "type": "input.timerange",
@@ -97,7 +97,7 @@
     "ds_trend": {
       "type": "ds.search",
       "options": {
-        "query": "`unifi_index` (eventtype=unifi_ips_threat OR eventtype=unifi_firewall_block OR eventtype=unifi_admin_access OR eventtype=unifi_rogue_ap OR eventtype=unifi_wifi_auth_failure OR eventtype=unifi_ssh_auth) | eval type=case(isnotnull(mvfind(eventtype,\"^unifi_ips_threat$\")),\"IPS\", isnotnull(mvfind(eventtype,\"^unifi_firewall_block$\")),\"Firewall block\", isnotnull(mvfind(eventtype,\"^unifi_admin_access$\")),\"Admin access\", isnotnull(mvfind(eventtype,\"^unifi_rogue_ap$\")),\"Rogue AP\", isnotnull(mvfind(eventtype,\"^unifi_wifi_auth_failure$\")),\"WiFi auth failure\", true(),\"SSH\") | timechart count by type",
+        "query": "`unifi_index` (eventtype=unifi_ips_threat OR eventtype=unifi_firewall_block OR eventtype=unifi_admin_access OR eventtype=unifi_rogue_ap OR eventtype=unifi_wifi_auth_failure OR eventtype=unifi_ssh_auth OR eventtype=unifi_honeypot OR eventtype=unifi_config_change OR eventtype=unifi_account_change) | eval type=case(isnotnull(mvfind(eventtype,\"^unifi_ips_threat$\")),\"IPS\", isnotnull(mvfind(eventtype,\"^unifi_firewall_block$\")),\"Firewall block\", isnotnull(mvfind(eventtype,\"^unifi_admin_access$\")),\"Admin access\", isnotnull(mvfind(eventtype,\"^unifi_rogue_ap$\")),\"Rogue AP\", isnotnull(mvfind(eventtype,\"^unifi_wifi_auth_failure$\")),\"WiFi auth failure\", isnotnull(mvfind(eventtype,\"^unifi_honeypot$\")),\"Honeypot\", isnotnull(mvfind(eventtype,\"^unifi_(config|account)_change$\")),\"Config change\", true(),\"SSH\") | timechart count by type",
         "queryParameters": {
           "earliest": "$global_time.earliest$",
           "latest": "$global_time.latest$"
@@ -174,7 +174,7 @@
     "ds_admin": {
       "type": "ds.search",
       "options": {
-        "query": "`unifi_admin_access` | sort - _time | head 50 | `unifi_geo(src)` | eval time=strftime(_time, \"%Y-%m-%d %H:%M:%S\") | table time user src src_country app dvc",
+        "query": "`unifi_admin_access` | sort - _time | head 50 | `unifi_geo(src)` | eval time=strftime(_time, \"%Y-%m-%d %H:%M:%S\") | eval src_country=if(isnull(src), \"-\", src_country), src=coalesce(src, \"not reported\") | table time user src src_country app dvc",
         "queryParameters": {
           "earliest": "$global_time.earliest$",
           "latest": "$global_time.latest$"
@@ -214,6 +214,72 @@
         }
       },
       "name": "ds_priv"
+    },
+    "ds_kpi_honeypot": {
+      "type": "ds.search",
+      "options": {
+        "query": "`unifi_honeypot` | stats count",
+        "queryParameters": {
+          "earliest": "$global_time.earliest$",
+          "latest": "$global_time.latest$"
+        }
+      },
+      "name": "ds_kpi_honeypot"
+    },
+    "ds_kpi_changes": {
+      "type": "ds.search",
+      "options": {
+        "query": "`unifi_changes` | stats count",
+        "queryParameters": {
+          "earliest": "$global_time.earliest$",
+          "latest": "$global_time.latest$"
+        }
+      },
+      "name": "ds_kpi_changes"
+    },
+    "ds_changes": {
+      "type": "ds.search",
+      "options": {
+        "query": "`unifi_changes` | sort - _time | head 50 | eval time=strftime(_time, \"%Y-%m-%d %H:%M:%S\"), admin=coalesce(src_user, user), object=coalesce(object, cef_name), section=object_category, src=coalesce(src, \"not reported\") | table time admin action object section src",
+        "queryParameters": {
+          "earliest": "$global_time.earliest$",
+          "latest": "$global_time.latest$"
+        }
+      },
+      "name": "ds_changes"
+    },
+    "ds_vpn": {
+      "type": "ds.search",
+      "options": {
+        "query": "`unifi_vpn` | eval user=coalesce(user, client_name, \"unknown\") | stats count(eval(action=\"added\")) as sessions sum(duration) as seconds latest(action) as state latest(_time) as last_seen by user | eval state=if(state=\"added\", \"connected\", \"disconnected\"), total_time=if(isnull(seconds), \"-\", tostring(seconds, \"duration\")) | eval last_seen=strftime(last_seen, \"%Y-%m-%d %H:%M:%S\") | sort - sessions | table user sessions total_time state last_seen",
+        "queryParameters": {
+          "earliest": "$global_time.earliest$",
+          "latest": "$global_time.latest$"
+        }
+      },
+      "name": "ds_vpn"
+    },
+    "ds_devices": {
+      "type": "ds.search",
+      "options": {
+        "query": "`unifi_device_events` | stats sum(reported) as reported count(eval(state=\"offline\")) as outages latest(state) as state max(eval(if(reported=1, _time, null()))) as last_event by device | where reported > 0 | eval last_event=strftime(last_event, \"%Y-%m-%d %H:%M:%S\") | sort state - outages | table device outages state last_event",
+        "queryParameters": {
+          "earliest": "$global_time.earliest$",
+          "latest": "$global_time.latest$"
+        }
+      },
+      "name": "ds_devices"
+    },
+    "ds_wan": {
+      "type": "ds.search",
+      "options": {
+        "query": "`unifi_wan_status` | sort - _time | head 50 | eval time=strftime(_time, \"%Y-%m-%d %H:%M:%S\"), connection=coalesce(UNIFIwanName, UNIFIwanId, \"-\") | table time connection cef_name msg | rename cef_name as event",
+        "queryParameters": {
+          "earliest": "$global_time.earliest$",
+          "latest": "$global_time.latest$"
+        }
+      },
+      "name": "ds_wan"
     }
   },
   "visualizations": {
@@ -232,7 +298,7 @@
       "dataSources": {
         "primary": "ds_kpi_ips_out"
       },
-      "title": "Outbound IPS (internal src)",
+      "title": "Outbound IPS",
       "options": {
         "majorFontSize": 40
       }
@@ -545,13 +611,134 @@
           }
         }
       }
+    },
+    "viz_kpi_honeypot": {
+      "type": "splunk.singlevalue",
+      "dataSources": {
+        "primary": "ds_kpi_honeypot"
+      },
+      "title": "Honeypot hits",
+      "options": {
+        "majorFontSize": 40
+      }
+    },
+    "viz_kpi_changes": {
+      "type": "splunk.singlevalue",
+      "dataSources": {
+        "primary": "ds_kpi_changes"
+      },
+      "title": "Config changes",
+      "options": {
+        "majorFontSize": 40
+      }
+    },
+    "viz_changes": {
+      "type": "splunk.table",
+      "dataSources": {
+        "primary": "ds_changes"
+      },
+      "title": "Configuration and account changes",
+      "options": {
+        "columnFormat": {
+          "time": {
+            "width": 160
+          },
+          "admin": {
+            "width": 120
+          },
+          "action": {
+            "width": 90
+          },
+          "object": {
+            "width": 210
+          },
+          "section": {
+            "width": 140
+          },
+          "src": {
+            "width": 115
+          }
+        }
+      }
+    },
+    "viz_vpn": {
+      "type": "splunk.table",
+      "dataSources": {
+        "primary": "ds_vpn"
+      },
+      "title": "VPN and Teleport users",
+      "options": {
+        "columnFormat": {
+          "user": {
+            "width": 115
+          },
+          "sessions": {
+            "width": 100
+          },
+          "total_time": {
+            "width": 110
+          },
+          "state": {
+            "width": 110
+          },
+          "last_seen": {
+            "width": 160
+          }
+        }
+      }
+    },
+    "viz_devices": {
+      "type": "splunk.table",
+      "dataSources": {
+        "primary": "ds_devices"
+      },
+      "title": "Devices that went offline or reconnected",
+      "options": {
+        "columnFormat": {
+          "device": {
+            "width": 280
+          },
+          "outages": {
+            "width": 110
+          },
+          "state": {
+            "width": 110
+          },
+          "last_event": {
+            "width": 200
+          }
+        }
+      }
+    },
+    "viz_wan": {
+      "type": "splunk.table",
+      "dataSources": {
+        "primary": "ds_wan"
+      },
+      "title": "Internet connection problems",
+      "options": {
+        "columnFormat": {
+          "time": {
+            "width": 160
+          },
+          "connection": {
+            "width": 110
+          },
+          "event": {
+            "width": 190
+          },
+          "msg": {
+            "width": 230
+          }
+        }
+      }
     }
   },
   "layout": {
     "type": "absolute",
     "options": {
       "width": 1440,
-      "height": 1880,
+      "height": 2480,
       "display": "auto-scale"
     },
     "globalInputs": [
@@ -564,7 +751,7 @@
         "position": {
           "x": 0,
           "y": 0,
-          "w": 240,
+          "w": 180,
           "h": 110
         }
       },
@@ -572,9 +759,19 @@
         "item": "viz_kpi_ips_out",
         "type": "block",
         "position": {
-          "x": 240,
+          "x": 180,
           "y": 0,
-          "w": 240,
+          "w": 180,
+          "h": 110
+        }
+      },
+      {
+        "item": "viz_kpi_honeypot",
+        "type": "block",
+        "position": {
+          "x": 360,
+          "y": 0,
+          "w": 180,
           "h": 110
         }
       },
@@ -582,9 +779,9 @@
         "item": "viz_kpi_fw",
         "type": "block",
         "position": {
-          "x": 480,
+          "x": 540,
           "y": 0,
-          "w": 240,
+          "w": 180,
           "h": 110
         }
       },
@@ -594,7 +791,17 @@
         "position": {
           "x": 720,
           "y": 0,
-          "w": 240,
+          "w": 180,
+          "h": 110
+        }
+      },
+      {
+        "item": "viz_kpi_changes",
+        "type": "block",
+        "position": {
+          "x": 900,
+          "y": 0,
+          "w": 180,
           "h": 110
         }
       },
@@ -602,9 +809,9 @@
         "item": "viz_kpi_rogue",
         "type": "block",
         "position": {
-          "x": 960,
+          "x": 1080,
           "y": 0,
-          "w": 240,
+          "w": 180,
           "h": 110
         }
       },
@@ -612,9 +819,9 @@
         "item": "viz_kpi_wifi",
         "type": "block",
         "position": {
-          "x": 1200,
+          "x": 1260,
           "y": 0,
-          "w": 240,
+          "w": 180,
           "h": 110
         }
       },
@@ -726,6 +933,46 @@
           "y": 1610,
           "w": 720,
           "h": 260
+        }
+      },
+      {
+        "item": "viz_changes",
+        "type": "block",
+        "position": {
+          "x": 0,
+          "y": 1870,
+          "w": 840,
+          "h": 300
+        }
+      },
+      {
+        "item": "viz_vpn",
+        "type": "block",
+        "position": {
+          "x": 840,
+          "y": 1870,
+          "w": 600,
+          "h": 300
+        }
+      },
+      {
+        "item": "viz_devices",
+        "type": "block",
+        "position": {
+          "x": 0,
+          "y": 2170,
+          "w": 720,
+          "h": 300
+        }
+      },
+      {
+        "item": "viz_wan",
+        "type": "block",
+        "position": {
+          "x": 720,
+          "y": 2170,
+          "w": 720,
+          "h": 300
         }
       }
     ]

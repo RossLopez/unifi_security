@@ -8,6 +8,8 @@ check that
   - every demo event was indexed and routed to the four ubiquiti:unifi* sourcetypes,
   - every eventtype the dashboard and detections use matches events,
   - every dashboard data source and every saved search runs without errors,
+  - the detections that demo data covers find something, and Device Offline finds
+    only the device that did not come back,
 and save a screenshot of the dashboard (needs `pip install playwright` and
 Google Chrome; skipped otherwise) for a visual check. Usage reporting to Splunk
 is switched off in each container. Containers are removed afterwards unless
@@ -25,7 +27,14 @@ MGMT, WEB = 18089, 18000
 SOURCETYPES = {"ubiquiti:unifi", "ubiquiti:unifi:cef", "ubiquiti:unifi:ap", "ubiquiti:unifi:switch"}
 EVENTTYPES = {"unifi_ips_threat", "unifi_firewall_block", "unifi_admin_access", "unifi_rogue_ap",
               "unifi_wifi_auth_failure", "unifi_sudo", "unifi_ssh_auth", "unifi_fw_rule_log",
-              "unifi_dhcp_lease", "unifi_protect_detection"}
+              "unifi_dhcp_lease", "unifi_protect_detection", "unifi_honeypot", "unifi_config_change",
+              "unifi_account_change", "unifi_vpn_connect", "unifi_vpn_disconnect", "unifi_device_offline",
+              "unifi_device_online", "unifi_wan_status", "unifi_client_connect"}
+# Detections demo data triggers when run over 24 hours, and how many rows they return (None: any)
+DETECTIONS = {"IPS Threat Detected": None, "Outbound IPS Detection From Internal Host": None,
+              "Rogue AP Impersonating SSID": 1, "SSH Activity On UniFi Device": None, "Honeypot Triggered": 2,
+              "New Admin User Added": 1, "Configuration Changed": 3, "Device Offline": 1, "New VPN User": 1,
+              "New Device On Network": None}
 CTX = ssl._create_unverified_context()
 
 
@@ -84,7 +93,7 @@ def screenshot(password, path):
         return "skipped (playwright not installed)"
     with sync_playwright() as p:
         b = p.chromium.launch(channel="chrome", headless=True)
-        pg = b.new_page(viewport={"width": 1600, "height": 2200})
+        pg = b.new_page(viewport={"width": 1600, "height": 2900})
         console = []
         pg.on("console", lambda m: console.append(m.text) if m.type == "error" else None)
         pg.on("response", lambda r: console.append(f"HTTP {r.status} {r.url}") if r.status >= 400 else None)
@@ -101,12 +110,17 @@ def screenshot(password, path):
     return f"{path.name}, {len(console)} console error(s)" + "".join(f"\n    - {c[:200]}" for c in console)
 
 
-def run(version, ta, app, demo, out, keep):
+def write_demo(path):
+    path.write_text(subprocess.run([sys.executable, str(ROOT / "scripts" / "demo_data.py")],
+                                   capture_output=True, text=True, check=True).stdout)
+
+
+def run(version, ta, app, out, keep):
     name = f"unifi-compat-{version}"
     password = "Compat-" + secrets.token_urlsafe(12)
     s = Splunk(password)
     work = pathlib.Path(tempfile.mkdtemp(prefix="unifi-compat-"))
-    for f in (ta, app, demo):
+    for f in (ta, app):
         shutil.copy(f, work)
         os.chmod(work / pathlib.Path(f).name, 0o644)
     os.chmod(work, 0o755)
@@ -136,6 +150,9 @@ def run(version, ta, app, demo, out, keep):
             got = s.rest(f"apps/local/{appid}", ns="services").get("entry", [{}])[0].get("content", {}).get("version")
             check(f"{appid} installed", got == ver, f"version {got}")
 
+        demo = work / "demo.log"  # written now: some detections need events from the last hour
+        write_demo(demo)
+        demo.chmod(0o644)
         s.rest("data/indexes", {"name": "unifi"}, ns="services")
         docker("exec", "-u", "splunk", name, "/opt/splunk/bin/splunk", "add", "oneshot", f"/test/{demo.name}",
                "-index", "unifi", "-sourcetype", "ubiquiti:unifi", "-auth", f"admin:{password}")
@@ -167,12 +184,20 @@ def run(version, ta, app, demo, out, keep):
         check(f"dashboard searches ({len(definition['dataSources'])})", not bad, "; ".join(bad))
 
         saved = s.rest("saved/searches?count=0&search=eai:acl.app%3Dunifi_security")["entry"]
-        bad = []
+        bad, wrong = [], []
         for e in saved:
-            _, errors = s.search(e["content"]["search"], e["content"].get("dispatch.earliest_time") or "-24h")
+            name_ = e["name"].removeprefix("UniFi - ")
+            covered = name_ in DETECTIONS
+            rows, errors = s.search(e["content"]["search"], "-24h" if covered else e["content"].get("dispatch.earliest_time") or "-24h")
             if errors:
                 bad.append(f"{e['name']}: {errors}")
+            elif covered and (not rows or DETECTIONS[name_] not in (None, len(rows))):
+                wrong.append(f"{name_}: {len(rows)} rows, expected {DETECTIONS[name_] or 'some'}")
         check(f"saved searches ({len(saved)})", saved and not bad, "; ".join(bad))
+        check(f"detections find demo events ({len(DETECTIONS)})", not wrong, "; ".join(wrong))
+        rows, _ = s.search(next(e["content"]["search"] for e in saved if e["name"].endswith("Device Offline")))
+        check("only the device still offline is reported", [r.get("device") for r in rows] == ["Garage Camera"],
+              ", ".join(str(r.get("device")) for r in rows))
 
         results.append("  screenshot: " + screenshot(password, out / f"dashboard_{version}.png"))
     except Exception as e:  # report and carry on with the next version
@@ -194,13 +219,10 @@ def main():
     args = ap.parse_args()
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    demo = out / "demo.log"
-    demo.write_text(subprocess.run([sys.executable, str(ROOT / "scripts" / "demo_data.py")],
-                                   capture_output=True, text=True, check=True).stdout)
     summary = []
     for i, v in enumerate(args.versions):
         print(f"== Splunk {v}", flush=True)
-        ok, lines = run(v, args.ta, args.app, demo, out, args.keep and i == len(args.versions) - 1)
+        ok, lines = run(v, args.ta, args.app, out, args.keep and i == len(args.versions) - 1)
         print("\n".join(lines), flush=True)
         summary.append(f"{v}: {'PASS' if ok else 'FAIL'}")
     print("\n" + "\n".join(summary))

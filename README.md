@@ -1,6 +1,6 @@
 # UniFi Security for Splunk (unifi_security)
 
-Splunk search-head app with security content for Ubiquiti UniFi: a Dashboard Studio overview, tuning macros and scheduled detections for IPS/IDS threats, firewall activity, admin access, rogue APs and WiFi authentication.
+Splunk search-head app with security content for Ubiquiti UniFi: a Dashboard Studio overview, tuning macros and scheduled detections for IPS/IDS threats, honeypot hits, firewall activity, admin access, configuration changes, VPN, rogue APs, WiFi authentication and device outages.
 
 Requires the **UniFi Security Add-on** ([`TA-unifi_security`](https://github.com/RossLopez/TA-unifi_security)) for parsing and CIM mapping.
 
@@ -9,7 +9,7 @@ Requires the **UniFi Security Add-on** ([`TA-unifi_security`](https://github.com
 | Path | Purpose |
 |---|---|
 | `unifi_security/` | The app itself (packaged as-is). See its [README](unifi_security/README.md) for the dashboard, detections and macros. |
-| `scripts/compat_test.py` | Installs both packages in throwaway `splunk/splunk` Docker containers, loads demo data and checks routing, eventtypes, every dashboard search and saved search, plus a dashboard screenshot |
+| `scripts/compat_test.py` | Installs both packages in throwaway `splunk/splunk` Docker containers, loads demo data and checks routing, eventtypes, every dashboard search and saved search, and that the detections find the demo events, plus a dashboard screenshot |
 | `scripts/demo_data.py` | Generates sanitized demo UniFi syslog (last 24h) for screenshots and trying the app: `python3 scripts/demo_data.py > demo.log`, then `splunk add oneshot demo.log -index unifi -sourcetype ubiquiti:unifi` |
 | `assets/screenshots/` | Splunkbase listing screenshots, taken on demo data |
 | `scripts/build_icons.py` | Renders `assets/` (SVG sources, 512px Splunkbase listing icon) and the app's `static/` icons and logos (`pip install resvg-py`) |

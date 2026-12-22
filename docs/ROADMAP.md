@@ -27,6 +27,7 @@ Add-on backlog (parsing, ingestion, CIM): [TA-unifi_security/docs/ROADMAP.md](ht
 - [x] Screenshots (`assets/screenshots/`, taken on `unifi_security/scripts/demo_data.py` data); trademark disclaimer; no Ubiquiti logos.
 
 ## Release history
+- 0.3.0 — Requires TA-unifi_security 0.3.0+. New detections: Honeypot Triggered, New Admin User Added, Configuration Changed, Device Offline, New VPN User. New dashboard panels: changes, VPN users, devices, internet connection; honeypot and change KPI tiles. `demo_data.py` covers the new events (and writes Protect times in UTC); `compat_test.py` checks that detections find the demo events.
 - 0.2.4 — README: where to install, getting started, detection schedules and throttling, tuning the detections, and troubleshooting.
 - 0.2.3 — Documented supported Splunk versions: Enterprise 9.4–10.6, tested on each in Docker. Added `scripts/compat_test.py`.
 - 0.2.2 — Dashboard tables: set column widths, readable timestamps, admin table drops the redundant `msg` column; wider firewall rule-log panel. Added `scripts/demo_data.py` and listing screenshots.

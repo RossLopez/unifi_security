@@ -155,6 +155,98 @@ def noise(t, rnd):
     ])
 
 
+GATEWAY = ("UNIFIdeviceMac=aa:bb:cc:dd:ee:00 UNIFIdeviceName=Dream Machine Pro UNIFIdeviceModel=UDM-Pro UNIFIdeviceIp=192.168.1.1 "
+           f"UNIFIdeviceVersion={OS_VER}")
+HOST = "UNIFIhost=Dream Machine Pro"
+SWITCH = ("UNIFIdeviceMac=aa:bb:cc:dd:ee:03 UNIFIdeviceName=Office Switch UNIFIdeviceModel=US-8-60W UNIFIdeviceIp=192.168.1.3 "
+          "UNIFIdeviceVersion=7.5.15 UNIFIconnectedToDeviceName=Dream Machine Pro UNIFIconnectedToDeviceIp=192.168.1.1")
+
+
+def network(t, sid, name, sev, category, ext, msg):
+    return cef(t, "UniFi Network", NET_VER, sid, name, sev, f"UNIFIcategory={category} {HOST} {ext} UNIFIutcTime={utc(t)} msg={msg}")
+
+
+def protect(t, sid, name, sev, category, msg):
+    return cef(t, "UniFi Protect", "7.3.70", sid, name, sev,
+               f"category={category} eventId=00000000-0000-4000-8000-{sid:012d} eventType={name} category={category} "
+               f"severity={sev} timestamp={epoch_ms(t)} msg=\"{msg}\"")
+
+
+def unifi_os(t, sid, name, sev, msg):
+    return cef(t, "UniFi OS", OS_VER, sid, name, sev,
+               f"{HOST} UNIFIdeviceName=Dream Machine Pro UNIFIdeviceModel=UDMPRO UNIFIdeviceIp=203.0.113.10 "
+               f"UNIFIdeviceMac=AA:BB:CC:DD:EE:00 UNIFIdeviceVersion={OS_VER} UNIFIutcTime={utc(t)} msg={msg}")
+
+
+def story(end, hours):
+    """Fixed events for the panels and detections that need a sequence: (minutes before the end, event)."""
+    extender = ("UNIFIdeviceMac=aa:bb:cc:dd:ee:02 UNIFIdeviceName=U6 Extender UNIFIdeviceModel=U6-Extender UNIFIdeviceIp=192.168.1.8 "
+                "UNIFIdeviceVersion=6.8.2 UNIFIconnectedToDeviceName=U6 Pro UNIFIconnectedToDeviceIp=192.168.1.7")
+    wan = f"{GATEWAY} UNIFIwanName=Internet 1 UNIFIwanId=WAN1 UNIFIwanPort=9 UNIFIwanIsp=Example ISP"
+    vpn = ("UNIFIvpnName=Teleport UNIFIvpnType=WIREGUARD_TELEPORT_SERVER UNIFIvpnServerAddress=203.0.113.10 "
+           "UNIFIvpnSubnet=192.168.3.1/24")
+
+    def honeypot(t, alias, host, mac):
+        return network(t, 202, "Honeypot Triggered", 6, "Security",
+                       f"{GATEWAY} UNIFIclientAlias={alias} UNIFIclientHostname={host} UNIFIclientMac={mac}",
+                       f"{alias} triggered the honeypot on Dream Machine Pro.")
+
+    def config(t, sid, name, verb, section, entry, changes, admin="Jane Admin", ip="192.168.1.240"):
+        return network(t, sid, name, 5, "Audit",
+                       f"UNIFIsettingsChanges={changes} UNIFIaccessMethod=web UNIFIsettingsSection={section} "
+                       f"UNIFIsettingsEntry={entry} UNIFIadmin={admin} src={ip} cnt=1", f"{admin} {verb} {entry} {section}. Source IP: {ip}")
+
+    def vpn_up(t, user, ip):
+        return network(t, 522, "Teleport Client Connected", 1, "VPN", f"UNIFIwanId=WAN1 suser={user} UNIFIclientIp={ip} {vpn}",
+                       f"{user} has connected to the Teleport VPN. Source IP: {ip}")
+
+    def vpn_down(t, user, duration):
+        return network(t, 523, "Teleport Client Disconnected", 2, "VPN",
+                       f"UNIFIwanId=WAN1 suser={user} UNIFIduration={duration} UNIFIusageDown=212 MB UNIFIusageUp=31 MB {vpn}",
+                       f"{user} has disconnected from the Teleport VPN. Time Connected: {duration}.")
+
+    plan = [
+        (1130, lambda t: vpn_up(t, "Travel Phone", "192.168.3.10")),
+        (1066, lambda t: vpn_down(t, "Travel Phone", "1h 4m")),
+        (980, lambda t: network(t, 100, "Internet Down", 10, "Internet and WAN", wan, "Internet connection WAN1 (Example ISP) on port 9 is down.")),
+        (971, lambda t: network(t, 107, "Internet Restored", 3, "Internet and WAN", wan, "Internet connection WAN1 (Example ISP) on port 9 has been restored.")),
+        (900, lambda t: network(t, 512, "Device Offline", 8, "UniFi Devices", extender, "U6 Extender went offline.")),
+        (882, lambda t: network(t, 513, "Device Reconnected", 3, "UniFi Devices", f"{extender} UNIFIreportedDuration=18m 2s", "U6 Extender has reconnected.")),
+        (760, lambda t: config(t, 545, "Config Created", "created", "Firewall Policy", "Block IoT Telemetry", "action: BLOCK; status: NEW")),
+        (745, lambda t: config(t, 546, "Config Modified", "made 1 change to", "Network", "IoT", "mdns_enabled: false")),
+        (640, lambda t: network(t, 112, "High Latency Detected", 4, "Internet and WAN", f"{wan} UNIFIwanLatency=136", "Internet connection WAN1 (Example ISP) on port 9 is experiencing high latency.")),
+        (520, lambda t: protect(t, 2008, "access", 3, "adminActivity", "Jane Admin accessed UniFi Protect using the web.")),
+        (505, lambda t: protect(t, 2308, "adminActivity", 3, "adminActivity", "Jane Admin started a live stream of G4 Instant.")),
+        (430, lambda t: protect(t, 2150, "disconnect", 7, "system", "G4 Instant is offline. Please move it closer to the nearest AP to ensure it has an optimal WiFi connection.")),
+        (429, lambda t: protect(t, 2168, "cameraConnected", 3, "system", "G4 Instant has connected.")),
+        (360, lambda t: honeypot(t, "Kids Tablet", "tablet-01", "02:11:22:33:44:09")),
+        (300, lambda t: vpn_up(t, "Travel Phone", "192.168.3.10")),
+        (252, lambda t: vpn_down(t, "Travel Phone", "48m 10s")),
+        (190, lambda t: unifi_os(t, 1005, "Admin Made Config Changes", 2, 'Sam Ops changed Syslog Settings Mode setting from "internal" to "external". Source IP: 192.168.1.52')),
+        (120, lambda t: network(t, 512, "Device Offline", 8, "UniFi Devices", extender, "U6 Extender went offline.")),
+        (114, lambda t: network(t, 514, "Multiple Device Reconnections", 4, "UniFi Devices", f"{extender} cnt=2 UNIFIreportedDuration=24m", "U6 Extender has reconnected multiple times in the past 24 hours.")),
+        (95, lambda t: protect(t, 2150, "disconnect", 7, "system", "Garage Camera is offline. Please move it closer to the nearest AP to ensure it has an optimal WiFi connection.")),
+        # UniFi does not always report a reconnect: the switch is back, only a client connecting to it shows that
+        (90, lambda t: network(t, 512, "Device Offline", 8, "UniFi Devices", SWITCH, "Office Switch went offline.")),
+        (70, lambda t: network(t, 403, "Wired Client Connected", 1, "Client Devices",
+                               "UNIFIclientAlias=Workstation UNIFIclientHostname=Workstation UNIFIclientIp=192.168.1.240 "
+                               "UNIFIclientMac=02:11:22:33:44:03 UNIFIconnectedToDeviceName=Office Switch "
+                               "UNIFIconnectedToDeviceIp=192.168.1.3 UNIFInetworkName=Default", "Workstation connected to Office Switch.")),
+        (50, lambda t: unifi_os(t, 1019, "User Added", 1, "Jane Admin added a user: Home Automation.")),
+        (48, lambda t: unifi_os(t, 1004, "Admin Created New Config", 1, "Jane Admin created an API key.")),
+        (40, lambda t: network(t, 412, "New WiFi Client Connected", 3, "Client Devices",
+                               "UNIFIclientAlias=Unknown Phone UNIFIclientHostname=phone UNIFIclientIp=192.168.1.135 UNIFIclientMac=02:11:22:33:44:0c "
+                               "UNIFIconnectedToDeviceName=U6 Pro UNIFIconnectedToDeviceIp=192.168.1.7 UNIFIwifiName=HomeWiFi UNIFInetworkName=Default",
+                               "New client Unknown Phone connected to HomeWiFi on U6 Pro.")),
+        (35, lambda t: vpn_up(t, "Work Laptop", "192.168.3.11")),
+        (12, lambda t: honeypot(t, "Thermostat", "thermostat", "02:11:22:33:44:07")),
+    ]
+    for minutes, event in plan:
+        if minutes < hours * 60:
+            t = end - dt.timedelta(minutes=minutes)
+            yield t, event(t)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--hours", type=int, default=24)
@@ -178,6 +270,7 @@ def main():
                           (lambda t: sudo(t, rnd), 12, None), (lambda t: ssh(t, rnd), 7, None),
                           (lambda t: fw_rule(t, rnd), 24, None), (lambda t: noise(t, rnd), 300, None)):
         events += [(t, gen(t)) for t in times(n, burst)]
+    events += story(end, args.hours)
     for _, line in sorted(events):
         print(line)
 
